@@ -22,6 +22,8 @@
             </intent-filter>
         </activity>
 
+        <!-- Proses terpisah supaya tiap akun bisa memakai folder data WebView sendiri
+             (setDataDirectorySuffix hanya bisa diset sekali per proses). -->
         <activity
             android:name=".WebActivity"
             android:exported="false"
