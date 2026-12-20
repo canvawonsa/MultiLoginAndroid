@@ -290,7 +290,8 @@ class WebActivity : AppCompatActivity() {
             }
             val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("insert gagal")
-            val out: OutputStream? = contentResolver.openOutputStream(uri)
+            val out: OutputStream = contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("output tidak bisa dibuka")
             out.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             Toast.makeText(this, "Screenshot tersimpan di Pictures/MultiLogin/$name", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
