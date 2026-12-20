@@ -8,8 +8,16 @@ data class Account(
     val id: String,
     val name: String,
     val service: String,
-    val url: String
-)
+    val url: String,
+    val keepAlive: Boolean = false,
+    val noPreload: Boolean = false,
+    val bgActive: Boolean = false,
+    val mobile: Boolean = false,
+    val lastOpened: Long = 0L
+) {
+    /** Jalan di latar efektif: flag akun sendiri atau layanan chat yang memang harus hidup. */
+    fun effectiveBg(): Boolean = bgActive || service == "wa" || service == "tg"
+}
 
 data class Service(val key: String, val label: String, val url: String, val color: Int)
 
@@ -23,6 +31,7 @@ object Services {
         Service("yt", "YouTube", "https://www.youtube.com", 0xFFEF4444.toInt()),
         Service("wa", "WhatsApp Web", "https://web.whatsapp.com", 0xFF16A34A.toInt()),
         Service("tg", "Telegram Web", "https://web.telegram.org", 0xFF0284C7.toInt()),
+        Service("higgsfield", "Higgsfield AI", "https://higgsfield.ai/explore", 0xFF84CC16.toInt()),
         Service("custom", "Custom URL", "", 0xFF717171.toInt())
     )
 
@@ -87,7 +96,12 @@ object Store {
                         o.optString("id"),
                         o.optString("name"),
                         o.optString("service", "custom"),
-                        o.optString("url")
+                        o.optString("url"),
+                        o.optBoolean("keepAlive", false),
+                        o.optBoolean("noPreload", false),
+                        o.optBoolean("bgActive", false),
+                        o.optBoolean("mobile", false),
+                        o.optLong("lastOpened", 0L)
                     )
                 )
             }
@@ -105,10 +119,87 @@ object Store {
                     .put("name", a.name)
                     .put("service", a.service)
                     .put("url", a.url)
+                    .put("keepAlive", a.keepAlive)
+                    .put("noPreload", a.noPreload)
+                    .put("bgActive", a.bgActive)
+                    .put("mobile", a.mobile)
+                    .put("lastOpened", a.lastOpened)
             )
         }
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
     }
 
     fun newId(): String = "p" + System.nanoTime().toString()
+
+    /** Folder data WebView satu akun (suffix = id akun). */
+    fun sessionDir(ctx: Context, id: String) =
+        java.io.File(ctx.dataDir, "app_webview_$id")
+
+    /** Total ukuran folder sesi akun (byte), untuk label dan diagnostik. */
+    fun accountSize(ctx: Context, id: String): Long {
+        var total = 0L
+        fun walk(f: java.io.File) {
+            if (f.isDirectory) f.listFiles()?.forEach { walk(it) } else total += f.length()
+        }
+        walk(sessionDir(ctx, id))
+        return total
+    }
+
+    /** Hapus hanya folder cache di folder sesi. Cookie/login tidak ikut. */
+    fun clearCache(ctx: Context, id: String) {
+        val names = setOf("Cache", "Code Cache", "GPUCache", "ShaderCache", "DawnCache", "GrShaderCache")
+        fun walk(f: java.io.File) {
+            val kids = f.listFiles() ?: return
+            for (k in kids) {
+                if (k.isDirectory && k.name in names) k.deleteRecursively() else if (k.isDirectory) walk(k)
+            }
+        }
+        walk(sessionDir(ctx, id))
+    }
+}
+
+/** Setelan global performa & keamanan, disimpan di SharedPreferences terpisah. */
+object Settings {
+    private const val PREF = "settings"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+    fun getBool(ctx: Context, key: String, def: Boolean): Boolean =
+        prefs(ctx).getBoolean(key, def)
+
+    fun setBool(ctx: Context, key: String, v: Boolean) {
+        prefs(ctx).edit().putBoolean(key, v).apply()
+    }
+
+    fun powerSaver(ctx: Context): Boolean = getBool(ctx, "power_saver", true)
+    fun blockAutoplay(ctx: Context): Boolean = getBool(ctx, "block_autoplay", true)
+    fun preloadLast(ctx: Context): Boolean = getBool(ctx, "preload_last", true)
+
+    fun pinHash(ctx: Context): String = prefs(ctx).getString("pin_hash", "").orEmpty()
+    fun lastId(ctx: Context): String = prefs(ctx).getString("last_id", "").orEmpty()
+    fun setLastId(ctx: Context, id: String) {
+        prefs(ctx).edit().putString("last_id", id).apply()
+    }
+
+    fun setPin(ctx: Context, pin: String) {
+        val h = if (pin.isEmpty()) "" else hashPin(pin)
+        prefs(ctx).edit().putString("pin_hash", h).apply()
+    }
+
+    fun checkPin(ctx: Context, pin: String): Boolean =
+        pin.isNotEmpty() && hashPin(pin) == pinHash(ctx)
+
+    /** Hash PIN lokal: FNV-1a berulang. Kunci layar pengaman, bukan enkripsi. */
+    fun hashPin(pin: String): String {
+        var h = 0xcbf29ce484222325uL.toLong()
+        repeat(2000) {
+            for (b in pin.toByteArray(Charsets.UTF_8)) {
+                h = h xor (b.toLong() and 0xFF)
+                h *= 0x100000001b3L
+            }
+            h = h xor 0x9e3779b97f4a7c15uL.toLong()
+            h *= 0x100000001b3L
+        }
+        return java.lang.Long.toHexString(h).padStart(16, '0')
+    }
 }
